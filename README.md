@@ -1,178 +1,262 @@
-# ProcurePilot — Render Deployment Edition
+# ProcurePilot
+### Intelligent Procurement & Inventory Management System
 
-ProcurePilot is a full-stack procurement management demonstration application. This package includes the complete source code, Render Blueprint, PostgreSQL connection support, seeded demo data, login, role-based admin portal, inventory, suppliers, AI-style procurement recommendations, purchase orders, PDF export and activity logs.
+ProcurePilot is a procurement and inventory management platform designed to simplify purchasing operations, supplier management, stock monitoring and purchase order tracking. It provides a centralized workspace for managing procurement activities, comparing supplier offers and making informed purchasing decisions.
 
-## Important: what persists on Render Free?
+---
 
-This version uses **Render PostgreSQL**, not the web service's local SQLite file, when deployed through the included `render.yaml`. Products, suppliers, offers, purchase orders, user accounts and activity records are stored in PostgreSQL and survive web-service restarts and redeployments.
+## Overview
 
-**Free-plan limitation:** Render Free PostgreSQL expires 30 days after creation, has 1 GB storage, and does not include backups. After expiry, there is a 14-day grace period to upgrade before Render deletes the database and its data. Free web services can spin down after 15 minutes of inactivity. See https://render.com/docs/free.
+Managing procurement manually can make it difficult to track inventory requirements, compare supplier quotations, monitor purchase orders and maintain accurate stock records.
 
-This is suitable for a short company demo, not long-term production data. If the evaluation must remain accessible beyond the free database's 30-day lifetime, upgrade the database before it expires or migrate it and back up your data.
+ProcurePilot brings these activities together in one platform. It helps organizations manage their suppliers, maintain product catalogues, identify inventory requirements and follow purchase orders from approval through delivery and receiving.
 
-## 1. Deploy to Render using the Blueprint
+## Key Features
 
-### A. Put this project on GitHub
+### 1. Dashboard
+- Centralized procurement overview.
+- Inventory and purchase order summaries.
+- Quick access to important procurement activities.
+- Workspace-level information.
 
-1. Extract `ProcurePilot_Render_Deployment_Final.zip`.
-2. Create a new GitHub repository, for example `procurepilot`.
-3. Upload the contents of the extracted `ProcurePilot` folder to the repository root. Ensure `render.yaml` is at the repository root.
-4. Do **not** upload `.env`, database files, passwords, or API secrets.
+### 2. Inventory Management
+- Add and manage inventory products.
+- Monitor available stock quantities.
+- Track inventory requirements and shortages.
+- Update stock when purchase orders are received.
 
-### B. Create the Render services
+### 3. Supplier Management
+- Register and maintain supplier information.
+- Store supplier contact details.
+- Maintain supplier reliability and delivery information.
+- Manage supplier-specific product catalogues.
 
-1. Sign in at https://dashboard.render.com/.
-2. Choose **New → Blueprint**.
-3. Connect your GitHub account and select the `procurepilot` repository.
-4. Render reads `render.yaml` and previews one Free Web Service and one Free PostgreSQL database.
-5. When prompted for `ADMIN_PASSWORD`, enter a strong unique password (at least 12 characters recommended). Store it safely.
-6. Apply the Blueprint and wait until both the database and web service show as available/live.
-7. Open the `onrender.com` URL shown on the ProcurePilot Web Service page.
+### 4. Supplier Product Catalogue
+- Associate products with registered suppliers.
+- Maintain product specifications and unit prices.
+- Track supplier availability and delivery timelines.
+- Compare available supplier offers.
 
-The Blueprint automatically wires the database's internal connection string into `DATABASE_URL`, generates `SESSION_SECRET`, configures the health check, and sets the initial admin username and display name.
+### 5. AI-Assisted Procurement
+- AI-assisted supplier information entry.
+- AI-assisted inventory product entry.
+- AI-assisted supplier product entry.
+- Procurement copilot for analysing purchasing requirements and available supplier offers.
 
-Keep the Web Service and PostgreSQL database in the same Render region. The Blueprint creates them together.
+### 6. Purchase Order Management
+- Create and manage purchase orders.
+- Review order details and total costs.
+- Approve purchase orders.
+- Record supplier confirmation.
+- Maintain delivery status and estimated arrival dates.
+- Receive goods and update inventory.
 
-## 2. First login
+### 7. Purchase Order Communication
+- Prepare purchase order email content.
+- Generate purchase order PDF documents.
+- Integrate Gmail authorization for procurement communication.
+- Prepare supplier communication through WhatsApp.
 
-- Username: `admin`
-- Password: the `ADMIN_PASSWORD` value you entered during Blueprint setup
-- Display name: Vishvajit
+### 8. Activity Log
+- Maintain a record of important procurement activities.
+- Review operational updates and actions.
 
-The first startup creates the administrator account if it does not already exist. Change the password after signing in if you want a separate day-to-day credential.
+### 9. Administration
+- Administrator and staff access.
+- Workspace management.
+- Centralized access to procurement operations.
 
-## 3. Demo data
+---
 
-On first startup, ProcurePilot seeds sample products, suppliers and supplier offers if the products table is empty. This data is illustrative and is stored in PostgreSQL on Render. The seed routine does not overwrite an existing populated product catalog.
+## Technology Stack
 
-Suggested demo flow:
-1. Sign in as admin.
-2. Show the dashboard and stock-health indicators.
-3. Open Inventory and add or edit a product.
-4. Open Suppliers and compare registered offers.
-5. Open AI Copilot and request a replenishment recommendation with a budget and delivery limit.
-6. Create a draft purchase order.
-7. Open Purchase Orders, approve the draft, and download its PDF.
-8. Mark the approved order as received and show the inventory quantity update.
-9. Open Admin Portal and create a Staff user to demonstrate role-based access.
+| Layer | Technology |
+|---|---|
+| Backend | Python, FastAPI |
+| Frontend | HTML, CSS, JavaScript |
+| Database | SQLite / PostgreSQL |
+| API Documentation | FastAPI / Swagger UI |
+| Authentication | Application authentication and Google OAuth for Gmail |
+| PDF Generation | Python PDF generation |
+| Version Control | Git and GitHub |
+| Deployment | Render |
 
-## 4. Run locally
+---
 
-Requires Python 3.10+.
-
-macOS / Linux:
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --reload
-```
-
-Windows PowerShell:
-
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-uvicorn app.main:app --reload
-```
-
-Local default URL: http://127.0.0.1:8000
-
-Local API docs: http://127.0.0.1:8000/docs
-
-Local development uses SQLite by default. Render injects PostgreSQL `DATABASE_URL` automatically.
-
-## 5. Features
-
-- Responsive procurement dashboard
-- Vishvajit-branded administrator profile
-- Login, logout and password change
-- Admin and Staff roles
-- Admin user creation, enable/disable and password reset
-- Product and inventory management
-- Supplier directory and supplier offers
-- Low-stock analysis and supplier ranking
-- Budget and delivery constraints
-- Purchase-order creation, approval, rejection and receiving
-- PDF purchase-order downloads
-- Inventory CSV export
-- Activity history
-- PostgreSQL persistence on Render
-
-## 6. AI and external-system boundaries
-
-The procurement copilot uses a deterministic, explainable recommendation engine that ranks the registered illustrative supplier offers using price, reliability and delivery criteria. It is not a live external LLM integration. Supplier data is sample data. The application does not contact real suppliers, transmit purchase orders externally, send emails, or make payments. Purchase orders are internal demo records and require human approval.
-
-## 7. Security and production notes
-
-This is a demonstration deployment. Before using real company data or production purchasing:
-- Upgrade to a paid database plan with backups and an appropriate retention policy.
-- Use a strong, unique admin password and keep it private.
-- Keep `SESSION_SECRET` secret; Render generates it through the Blueprint.
-- Use HTTPS (the production session cookie is configured as secure).
-- Add CSRF protection and login rate limiting before public production use.
-- Review authorization and audit requirements with the organization.
-- Never commit `.env` or credentials to GitHub.
-
-## 8. Free-plan operational notes
-
-- Free web services may sleep after 15 minutes without inbound requests, so the first company visit after inactivity can take around a minute to wake.
-- Free Postgres has 1 GB storage and expires after 30 days.
-- Free Postgres does not include backups.
-- Keep a reminder to upgrade or migrate the database before its expiration if you need to preserve the demo records.
-- Render docs: https://render.com/docs/free
-- Render Blueprint docs: https://render.com/docs/blueprint-spec
-
-## 9. Project structure
+## Project Structure
 
 ```text
 ProcurePilot/
+│
 ├── app/
-│   ├── static/
-│   │   ├── index.html
-│   │   ├── styles.css
-│   │   └── app.js
-│   ├── __init__.py
-│   ├── database.py
 │   ├── main.py
-│   ├── models.py
-│   ├── schemas.py
-│   └── services.py
+│   └── static/
+│       ├── app.js
+│       ├── style.css
+│       └── index.html
+│
+├── credentials/
+│
 ├── .env.example
 ├── .gitignore
 ├── README.md
+├── requirements.txt
 ├── render.yaml
-└── requirements.txt
+│
+└── procurepilot.db
 ```
 
-## Product specifications and supplier catalogue workflow
+*Note: Local database and credential files are excluded from the public repository. The structure above represents the main project components.*
 
-ProcurePilot now stores structured product attributes in the company catalogue: brand, model, processor, RAM (GB), storage capacity/type and warranty months. Product records with unknown specifications are not treated as compliant matches.
+---
 
-To register what a supplier can sell:
-1. Open **Suppliers** and add the supplier profile.
-2. Add the requested item to **Inventory** as a company catalogue product. Enter its exact specifications. Set company stock to `0` if the company does not currently own it.
-3. In **Suppliers → Supplier product catalogue**, choose **Add supplier product**.
-4. Select the supplier and link the supplier's catalogue line to the matching company product. Enter supplier SKU, quoted price, available quantity, warranty and quote notes. Supplier delivery days and reliability are stored on the supplier profile.
-5. Ask the AI Copilot to analyze the demand. It only evaluates products in the requested category whose recorded specifications meet the request. It will report no matching product or a specification mismatch instead of recommending an unrelated item.
+## Installation and Setup
 
-The AI analysis is deterministic and uses registered workspace data; it is not a live external supplier marketplace. Supplier price, stock, lead time and warranty must be entered or imported by your team. All generated orders remain drafts until a human approves them.
+### Prerequisites
 
-## Supplier communication and delivery tracking
+Make sure the following are installed:
 
-After a purchase order is approved, the Purchase Orders page provides:
-- **Preview / send email**: previews the supplier email and sends the approved PO PDF as an attachment when SMTP is configured.
-- **WhatsApp**: opens a pre-filled WhatsApp chat using the supplier phone number. A user must review and press Send in WhatsApp; this is not an automatic WhatsApp API send.
-- **Supplier reply**: manually records confirmed, declined, or awaiting confirmation and notes. This is a manual record of a response received by phone/email/WhatsApp, not an automatic inbox integration.
-- **Update delivery**: records confirmed, dispatched, in-transit, delayed or delivered status, courier/tracking reference, dispatch date and ETA.
-- **Mark received**: records receipt and updates inventory. Use this only after the goods physically arrive.
+- Python 3.10 or later
+- pip
+- Git
 
-### Configure real email sending
+### 1. Clone the Repository
 
-Email sending is disabled until you configure SMTP. Copy `.env.example` to `.env` (if you do not already have `.env`) and set real values for `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`. For Gmail, use an App Password where supported, not your normal account password. Restart the server after changing `.env`. The email status becomes `sent` only after the configured SMTP server accepts the message; this does not prove the supplier read it.
+```bash
+git clone https://github.com/YOUR_USERNAME/ProcurePilot.git
+```
 
-WhatsApp opens a prefilled chat using the supplier's saved phone number in international format (for India, include country code 91). You still press Send in WhatsApp. Automated WhatsApp delivery requires an approved WhatsApp Business Platform account and API credentials, which are not included in this local demo.
+### 2. Navigate to the Project
+
+```bash
+cd ProcurePilot
+```
+
+### 3. Create a Virtual Environment
+
+```bash
+python3 -m venv .venv
+```
+
+Activate it on macOS or Linux:
+
+```bash
+source .venv/bin/activate
+```
+
+On Windows:
+
+```bash
+.venv\Scripts\activate
+```
+
+### 4. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 5. Configure Environment Variables
+
+Create a local `.env` file using `.env.example` as a reference.
+
+Configure the required database, application, administrator and security settings.
+
+Never commit actual credentials, passwords, OAuth secrets or tokens to the repository.
+
+### 6. Run the Application
+
+```bash
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### 7. Open ProcurePilot
+
+Visit:
+
+```text
+http://127.0.0.1:8000
+```
+
+API documentation:
+
+```text
+http://127.0.0.1:8000/docs
+```
+
+---
+
+## Gmail Integration
+
+ProcurePilot supports Gmail-based purchase order communication through Google OAuth.
+
+To configure Gmail integration:
+
+1. Create a Google Cloud project.
+2. Enable the Gmail API.
+3. Configure the OAuth consent screen.
+4. Create a Web application OAuth client.
+5. Configure the redirect URI according to the application's environment.
+6. Store the OAuth client credentials securely in the local credentials directory.
+7. Authorize an eligible Gmail account.
+
+The integration is intended to prepare purchase order communication and associated PDF documents for review before sending.
+
+Production deployments must use HTTPS and securely configured OAuth credentials.
+
+---
+
+## Deployment
+
+ProcurePilot can be deployed using Render.
+
+The deployment process includes:
+
+1. Push the project source code to GitHub.
+2. Connect the GitHub repository to Render.
+3. Configure the Python build command.
+4. Configure the application start command.
+5. Set production environment variables.
+6. Configure a persistent database.
+7. Deploy and verify the application.
+
+Production configuration should use secure environment variables and a persistent database rather than relying on local development files.
+
+---
+
+## Security Considerations
+
+- Keep `.env` files out of version control.
+- Do not commit Google OAuth credentials or access tokens.
+- Do not expose administrator passwords or session secrets.
+- Use HTTPS in production.
+- Store production database credentials securely.
+- Use appropriate access permissions for administrator and staff accounts.
+
+---
+
+## Future Scope
+
+Potential improvements include:
+
+- Automated supplier quotation collection.
+- External delivery and shipment tracking integrations.
+- Advanced procurement analytics.
+- Supplier performance reporting.
+- Enhanced inventory forecasting.
+- Additional communication integrations.
+
+---
+
+## Project Information
+
+**Project Name:** ProcurePilot  
+**Category:** Procurement and Inventory Management  
+**Backend:** FastAPI  
+**Frontend:** HTML, CSS and JavaScript  
+**Database:** SQLite / PostgreSQL  
+**Deployment Platform:** Render
+
+---
+
+*ProcurePilot — Intelligent Procurement. Better Decisions. Smarter Operations.*

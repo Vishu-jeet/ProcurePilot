@@ -2,7 +2,10 @@ from datetime import datetime, timezone
 import os, hashlib, hmac, secrets, re
 from dotenv import load_dotenv
 from pathlib import Path
-import csv, io, json
+import csv, io, json, unicodedata
+from contextvars import ContextVar
+from sqlalchemy import event
+from sqlalchemy.orm import with_loader_criteria, Session as SASession
 from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, Response, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,6 +20,28 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR.parent / ".env")
 app = FastAPI(title="ProcurePilot API", description="Procurement, supplier intelligence and inventory operations", version="1.0.0")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
+
+# Tenant context is set from the authenticated session for each request.
+_current_company_id: ContextVar[int | None] = ContextVar("current_company_id", default=None)
+_TENANT_MODELS = (models.Product, models.Supplier, models.SupplierOffer, models.PurchaseOrder, models.PurchaseOrderItem, models.Activity, models.User)
+
+@event.listens_for(SASession, "do_orm_execute")
+def _apply_company_scope(execute_state):
+    company_id = _current_company_id.get()
+    if company_id is not None and execute_state.is_select:
+        for model in _TENANT_MODELS:
+            execute_state.statement = execute_state.statement.options(
+                with_loader_criteria(model, lambda cls: cls.company_id == company_id, include_aliases=True)
+            )
+
+@event.listens_for(SASession, "before_flush")
+def _assign_company_scope(session, flush_context, instances):
+    company_id = _current_company_id.get()
+    if company_id is None:
+        return
+    for obj in session.new:
+        if isinstance(obj, _TENANT_MODELS) and not getattr(obj, "company_id", None):
+            obj.company_id = company_id
 
 SESSION_SECRET = os.getenv("SESSION_SECRET", "dev-only-change-this-secret-before-deployment-32chars")
 
@@ -36,21 +61,27 @@ def verify_password(password: str, stored: str) -> bool:
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/api/") and path not in ("/api/auth/login", "/api/auth/logout", "/api/auth/me"):
+    token = None
+    if path.startswith("/api/") and path not in ("/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/auth/register"):
         user_id = request.session.get("user_id")
         if not user_id:
             return JSONResponse({"detail": "Authentication required"}, status_code=401)
         db = SessionLocal()
         try:
             user = db.get(models.User, user_id)
-            if not user or not user.is_active:
+            if not user or not user.is_active or not user.company_id:
                 request.session.clear()
                 return JSONResponse({"detail": "Session is no longer valid"}, status_code=401)
             if path.startswith("/api/admin/") and user.role != "admin":
                 return JSONResponse({"detail": "Administrator access required"}, status_code=403)
+            token = _current_company_id.set(user.company_id)
         finally:
             db.close()
-    return await call_next(request)
+    try:
+        return await call_next(request)
+    finally:
+        if token is not None:
+            _current_company_id.reset(token)
 
 # Register session middleware after the auth middleware so the signed session is
 # available to the API access-control layer.
@@ -67,7 +98,7 @@ app.add_middleware(
 
 def user_payload(user):
     return {"id": user.id, "username": user.username, "full_name": user.full_name,
-            "email": user.email, "role": user.role, "is_active": user.is_active}
+            "email": user.email, "role": user.role, "is_active": user.is_active, "company_id": user.company_id}
 
 def require_admin(request: Request, db: Session):
     user = db.get(models.User, request.session.get("user_id"))
@@ -90,25 +121,48 @@ def startup():
         conn.execute(text("UPDATE products SET brand='Lenovo', model='ThinkPad E14', processor='Intel Core i5', ram_gb=8, storage_gb=512, storage_type='SSD', warranty_months=12 WHERE sku='LEN-E14' AND COALESCE(ram_gb,0)=0"))
         conn.execute(text("UPDATE products SET brand='Dell', model='Latitude 5450', processor='Intel Core i5', ram_gb=16, storage_gb=512, storage_type='SSD', warranty_months=12 WHERE sku='DELL-5450' AND COALESCE(ram_gb,0)=0"))
         conn.execute(text("UPDATE supplier_offers SET warranty_months=12 WHERE COALESCE(warranty_months,0)=0 AND product_id IN (SELECT id FROM products WHERE category='Laptops')"))
+    # Additive multi-tenant migration. Existing records are assigned to the legacy workspace.
+    tenant_tables = ["products", "suppliers", "supplier_offers", "purchase_orders", "purchase_order_items", "activities", "users"]
+    with engine.begin() as conn:
+        for table in tenant_tables:
+            existing = {c["name"] for c in inspect(engine).get_columns(table)}
+            if "company_id" not in existing:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN company_id INTEGER REFERENCES companies(id)"))
+    bootstrap_admin()
     seed_demo_data()
+    # Keep the original tenant assignment for all legacy records.
+    with engine.begin() as conn:
+        legacy_id = conn.execute(text("SELECT id FROM companies WHERE slug='legacy-workspace'")).scalar()
+        if legacy_id:
+            for table in tenant_tables:
+                conn.execute(text(f"UPDATE {table} SET company_id=:cid WHERE company_id IS NULL"), {"cid": legacy_id})
     # Apply demo laptop attributes after first-time seeding as well as on later boots.
     with engine.begin() as conn:
         conn.execute(text("UPDATE products SET brand='HP', model='ProBook 440', processor='Intel Core i5', ram_gb=16, storage_gb=512, storage_type='SSD', warranty_months=12 WHERE sku='HP-440' AND COALESCE(ram_gb,0)=0"))
         conn.execute(text("UPDATE products SET brand='Lenovo', model='ThinkPad E14', processor='Intel Core i5', ram_gb=8, storage_gb=512, storage_type='SSD', warranty_months=12 WHERE sku='LEN-E14' AND COALESCE(ram_gb,0)=0"))
         conn.execute(text("UPDATE products SET brand='Dell', model='Latitude 5450', processor='Intel Core i5', ram_gb=16, storage_gb=512, storage_type='SSD', warranty_months=12 WHERE sku='DELL-5450' AND COALESCE(ram_gb,0)=0"))
         conn.execute(text("UPDATE supplier_offers SET warranty_months=12 WHERE COALESCE(warranty_months,0)=0 AND product_id IN (SELECT id FROM products WHERE category='Laptops')"))
-    bootstrap_admin()
 
 
 def bootstrap_admin():
     db = SessionLocal()
     try:
+        company = db.query(models.Company).filter_by(slug="legacy-workspace").first()
+        if not company:
+            company = models.Company(name=os.getenv("COMPANY_NAME", "ProcurePilot Legacy Workspace"), slug="legacy-workspace")
+            db.add(company); db.commit(); db.refresh(company)
         username = os.getenv("ADMIN_USERNAME", "admin").strip()
-        if not db.query(models.User).filter_by(username=username).first():
+        user = db.query(models.User).filter_by(username=username).first()
+        if not user:
             password = os.getenv("ADMIN_PASSWORD", "ChangeMe-2026!")
-            db.add(models.User(username=username, full_name=os.getenv("ADMIN_FULL_NAME", "Vishvajit"),
-                               email="", password_hash=hash_password(password), role="admin", is_active=True))
-            db.commit()
+            user = models.User(username=username, full_name=os.getenv("ADMIN_FULL_NAME", "Workspace Owner"),
+                               email="", password_hash=hash_password(password), role="admin", is_active=True, company_id=company.id)
+            db.add(user)
+        # Existing admin and all pre-migration business data belong to the legacy workspace.
+        for model in (models.User, models.Product, models.Supplier, models.SupplierOffer, models.PurchaseOrder, models.PurchaseOrderItem, models.Activity):
+            for row in db.query(model).filter(model.company_id.is_(None)).all():
+                row.company_id = company.id
+        db.commit()
     finally:
         db.close()
 
@@ -117,6 +171,10 @@ def seed_demo_data():
     try:
         if db.query(models.Product).count():
             return
+        company = db.query(models.Company).filter_by(slug="legacy-workspace").first()
+        if not company:
+            return
+        cid = company.id
         products = [
             models.Product(name="Dell Latitude 5450", sku="DELL-5450", category="Laptops", stock_quantity=5, minimum_stock=15, unit="pcs", unit_cost=62500),
             models.Product(name="HP ProBook 440", sku="HP-440", category="Laptops", stock_quantity=22, minimum_stock=10, unit="pcs", unit_cost=58900),
@@ -130,6 +188,8 @@ def seed_demo_data():
             models.Supplier(name="Prime Components", email="orders@primecomponents.example", phone="+91 98765 10002", location="Noida", reliability_score=4.5, delivery_days=5),
             models.Supplier(name="Vertex Wholesale", email="hello@vertex.example", phone="+91 98765 10003", location="Gurugram", reliability_score=4.2, delivery_days=2),
         ]
+        for row in products + suppliers:
+            row.company_id = cid
         db.add_all(products + suppliers); db.flush()
         offers = [
             (1,1,61200,20),(2,1,59800,12),(3,1,62500,30),
@@ -137,8 +197,8 @@ def seed_demo_data():
             (1,5,7100,20),(2,5,6950,15),(3,5,7350,30),
             (1,2,57500,12),(2,2,58100,30),(3,2,56800,10),
         ]
-        db.add_all([models.SupplierOffer(supplier_id=s, product_id=p, unit_price=price, available_quantity=qty) for s,p,price,qty in offers])
-        log(db, "Workspace initialized", "Demo inventory, suppliers and supplier offers were loaded.")
+        db.add_all([models.SupplierOffer(supplier_id=s, product_id=p, unit_price=price, available_quantity=qty, company_id=cid) for s,p,price,qty in offers])
+        log(db, "Workspace initialized", "Demo inventory, suppliers and supplier offers were loaded.", company_id=cid)
         db.commit()
     finally:
         db.close()
@@ -270,6 +330,37 @@ def home():
     return (BASE_DIR / "static" / "index.html").read_text(encoding="utf-8")
 
 
+@app.post("/api/auth/register", status_code=201)
+def register(payload: dict, request: Request, db: Session = Depends(get_db)):
+    company_name = str(payload.get("company_name", "")).strip()
+    full_name = str(payload.get("full_name", "")).strip()
+    email = str(payload.get("email", "")).strip().lower()
+    username = str(payload.get("username", "")).strip()
+    password = str(payload.get("password", ""))
+    confirm = str(payload.get("confirm_password", ""))
+    if len(company_name) < 2 or len(full_name) < 2 or len(username) < 3:
+        raise HTTPException(422, "Enter a company name, full name and username (at least 3 characters).")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise HTTPException(422, "Enter a valid email address.")
+    if len(password) < 12:
+        raise HTTPException(422, "Password must be at least 12 characters.")
+    if password != confirm:
+        raise HTTPException(422, "Passwords do not match.")
+    if db.query(models.User).filter(func.lower(models.User.username) == username.lower()).first():
+        raise HTTPException(409, "That username is already registered. Please choose another.")
+    if db.query(models.User).filter(func.lower(models.User.email) == email).first():
+        raise HTTPException(409, "An account with this email already exists. Please sign in instead.")
+    slug_base = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", company_name).encode("ascii", "ignore").decode().lower()).strip("-") or "company"
+    slug = slug_base
+    while db.query(models.Company).filter_by(slug=slug).first():
+        slug = f"{slug_base}-{secrets.token_hex(3)}"
+    company = models.Company(name=company_name, slug=slug)
+    db.add(company); db.flush()
+    user = models.User(username=username, full_name=full_name, email=email, password_hash=hash_password(password), role="admin", is_active=True, company_id=company.id)
+    db.add(user); db.commit(); db.refresh(user)
+    request.session.clear(); request.session["user_id"] = user.id
+    return {"message": "Company workspace created successfully", "user": user_payload(user), "company": {"id": company.id, "name": company.name, "slug": company.slug}}
+
 @app.post("/api/auth/login")
 def login(payload: dict, request: Request, db: Session = Depends(get_db)):
     username = str(payload.get("username", "")).strip()
@@ -279,7 +370,8 @@ def login(payload: dict, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(401, "Invalid username or password")
     request.session.clear()
     request.session["user_id"] = user.id
-    return {"message": "Signed in successfully", "user": user_payload(user)}
+    company = db.get(models.Company, user.company_id) if user.company_id else None
+    return {"message": "Signed in successfully", "user": user_payload(user), "company": {"id": company.id, "name": company.name} if company else None}
 
 @app.post("/api/auth/logout")
 def logout(request: Request):
@@ -292,7 +384,8 @@ def auth_me(request: Request, db: Session = Depends(get_db)):
     user = db.get(models.User, user_id) if user_id else None
     if not user or not user.is_active:
         raise HTTPException(401, "Not signed in")
-    return user_payload(user)
+    company = db.get(models.Company, user.company_id) if user.company_id else None
+    return {**user_payload(user), "company_name": company.name if company else "ProcurePilot"}
 
 @app.post("/api/auth/change-password")
 def change_password(payload: dict, request: Request, db: Session = Depends(get_db)):
@@ -328,7 +421,7 @@ def admin_create_user(payload: dict, request: Request, db: Session = Depends(get
     if db.query(models.User).filter_by(username=username).first():
         raise HTTPException(409, "Username already exists")
     user = models.User(username=username, full_name=full_name, email=str(payload.get("email", "")),
-                       password_hash=hash_password(password), role=role, is_active=True)
+                       password_hash=hash_password(password), role=role, is_active=True, company_id=require_admin(request, db).company_id)
     db.add(user)
     log(db, "User account created", f"{username} added with {role} access.")
     db.commit()
@@ -495,8 +588,8 @@ def list_offers(product_id: int | None = None, db: Session = Depends(get_db)):
 
 @app.post("/api/offers", status_code=201)
 def create_offer(data: schemas.OfferIn, db: Session = Depends(get_db)):
-    if not db.get(models.Supplier,data.supplier_id): raise HTTPException(404,"Supplier not found")
-    if not db.get(models.Product,data.product_id): raise HTTPException(404,"Product not found")
+    if not db.get(models.Supplier,data.supplier_id): raise HTTPException(404,"Supplier not found in this company workspace")
+    if not db.get(models.Product,data.product_id): raise HTTPException(404,"Product not found in this company workspace")
     o=models.SupplierOffer(**data.model_dump()); db.add(o); log(db,"Supplier offer added",f"Offer recorded for product #{data.product_id}."); db.commit(); db.refresh(o); return {"id":o.id,"message":"Offer created"}
 
 
@@ -588,6 +681,22 @@ GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.compose"]
 GMAIL_CLIENT_FILE = Path(os.getenv("GOOGLE_OAUTH_CLIENT_FILE", str(BASE_DIR.parent / "credentials" / "google_oauth_client.json")))
 GMAIL_TOKEN_FILE = Path(os.getenv("GOOGLE_GMAIL_TOKEN_FILE", str(BASE_DIR.parent / ".gmail_token.json")))
 
+def _company_gmail_token_file():
+    company_id = _current_company_id.get()
+    if company_id is None:
+        return GMAIL_TOKEN_FILE
+    # Preserve the old token only for the original legacy workspace.
+    legacy_db = SessionLocal()
+    try:
+        legacy_company = legacy_db.query(models.Company).filter_by(slug="legacy-workspace").first()
+        if legacy_company and legacy_company.id == company_id and GMAIL_TOKEN_FILE.exists():
+            return GMAIL_TOKEN_FILE
+    finally:
+        legacy_db.close()
+    token_dir = BASE_DIR.parent / "gmail_tokens"
+    token_dir.mkdir(parents=True, exist_ok=True)
+    return token_dir / f"company_{company_id}.json"
+
 
 def _gmail_oauth_flow(request: Request, state=None):
     try:
@@ -616,13 +725,14 @@ def _gmail_credentials():
         from google.auth.transport.requests import Request as GoogleAuthRequest
     except ImportError as exc:
         raise HTTPException(500, "Gmail dependencies are missing. Run pip install -r requirements.txt.") from exc
-    if not GMAIL_TOKEN_FILE.exists():
+    token_file = _company_gmail_token_file()
+    if not token_file.exists():
         return None
     try:
-        creds = Credentials.from_authorized_user_file(str(GMAIL_TOKEN_FILE), GMAIL_SCOPES)
+        creds = Credentials.from_authorized_user_file(str(token_file), GMAIL_SCOPES)
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(GoogleAuthRequest())
-            GMAIL_TOKEN_FILE.write_text(creds.to_json(), encoding="utf-8")
+            token_file.write_text(creds.to_json(), encoding="utf-8")
         return creds if creds and creds.valid else None
     except Exception:
         return None
@@ -655,9 +765,10 @@ def gmail_oauth_callback(request: Request):
     try:
         flow.fetch_token(authorization_response=str(request.url))
         credentials = flow.credentials
-        GMAIL_TOKEN_FILE.write_text(credentials.to_json(), encoding="utf-8")
+        token_file = _company_gmail_token_file()
+        token_file.write_text(credentials.to_json(), encoding="utf-8")
         try:
-            os.chmod(GMAIL_TOKEN_FILE, 0o600)
+            os.chmod(token_file, 0o600)
         except OSError:
             pass
     except Exception as exc:
@@ -819,10 +930,10 @@ def order_dict(o):
 @app.post("/api/orders", status_code=201)
 def create_order(data: schemas.OrderIn, db: Session = Depends(get_db)):
     supplier=db.get(models.Supplier,data.supplier_id)
-    if not supplier: raise HTTPException(404,"Supplier not found")
+    if not supplier: raise HTTPException(404,"Supplier not found in this company workspace")
     total=0
     for item in data.items:
-        if not db.get(models.Product,item.product_id): raise HTTPException(404,f"Product {item.product_id} not found")
+        if not db.get(models.Product,item.product_id): raise HTTPException(404,f"Product {item.product_id} not found in this company workspace")
         total += item.quantity*item.unit_price
     po=models.PurchaseOrder(po_number=f"PP-{datetime.now().strftime('%y%m%d%H%M%S%f')}",supplier_id=data.supplier_id,total_amount=round(total,2),expected_delivery=data.expected_delivery,notes=data.notes,status="pending_approval")
     db.add(po); db.flush()

@@ -130,11 +130,24 @@ async function createRecommendedOrder(){if(!lastRecommendations.length)return;co
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('#agentPrompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();runAgent()}})
 $('#eyebrow').textContent=new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'}).toUpperCase();
+
+function setAuthMode(mode){
+ const signup=mode==='signup';
+ $('#signInForm').classList.toggle('hidden',signup); $('#signUpForm').classList.toggle('hidden',!signup);
+ $('#showSignIn').classList.toggle('active',!signup); $('#showSignUp').classList.toggle('active',signup);
+ $('#loginError').textContent=''; $('#registerError').textContent='';
+}
+async function registerCompany(e){
+ e.preventDefault(); $('#registerError').textContent='';
+ const payload={company_name:$('#regCompany').value.trim(),full_name:$('#regFullName').value.trim(),email:$('#regEmail').value.trim(),username:$('#regUsername').value.trim(),password:$('#regPassword').value,confirm_password:$('#regConfirm').value};
+ try{const result=await api('/api/auth/register',{method:'POST',body:JSON.stringify(payload)});currentUser=result.user;applyUser();hideLogin();await refresh();showToast('Your company workspace is ready. Welcome to ProcurePilot!')}catch(err){$('#registerError').textContent=err.message}
+}
+
 function showLogin(){ $('#loginScreen').classList.add('visible'); }
 function hideLogin(){ $('#loginScreen').classList.remove('visible'); }
 async function login(e){e.preventDefault();$('#loginError').textContent='';try{const result=await api('/api/auth/login',{method:'POST',body:JSON.stringify({username:$('#loginUsername').value,password:$('#loginPassword').value})});currentUser=result.user;applyUser();hideLogin();await refresh();showToast('Welcome, '+currentUser.full_name)}catch(err){$('#loginError').textContent=err.message}}
 async function logout(){try{await api('/api/auth/logout',{method:'POST'});}catch{}currentUser=null;showLogin()}
-function applyUser(){if(!currentUser)return;$('#profileName').textContent=currentUser.full_name;$('#profileRole').textContent=currentUser.role==='admin'?'Administrator':'Staff member';document.querySelector('.avatar').textContent=currentUser.full_name.split(/\s+/).map(x=>x[0]).join('').slice(0,2).toUpperCase();document.querySelector('.top-avatar').textContent=document.querySelector('.avatar').textContent;document.querySelector('.admin-nav').style.display=currentUser.role==='admin'?'flex':'none';let prof=document.querySelector('.profile');if(!prof.querySelector('.logout-link')){let b=document.createElement('button');b.className='logout-link';b.textContent='Sign out';b.onclick=logout;prof.appendChild(b)}}
+function applyUser(){if(!currentUser)return;if(currentUser.company_name){document.querySelector('.workspace b').textContent=currentUser.company_name;document.querySelector('.workspace small').textContent='Company workspace'}$('#profileName').textContent=currentUser.full_name;$('#profileRole').textContent=currentUser.role==='admin'?'Administrator':'Staff member';document.querySelector('.avatar').textContent=currentUser.full_name.split(/\s+/).map(x=>x[0]).join('').slice(0,2).toUpperCase();document.querySelector('.top-avatar').textContent=document.querySelector('.avatar').textContent;document.querySelector('.admin-nav').style.display=currentUser.role==='admin'?'flex':'none';let prof=document.querySelector('.profile');if(!prof.querySelector('.logout-link')){let b=document.createElement('button');b.className='logout-link';b.textContent='Sign out';b.onclick=logout;prof.appendChild(b)}}
 async function boot(){try{currentUser=await api('/api/auth/me');applyUser();hideLogin();await refresh()}catch{showLogin()}}
 async function loadUsers(){try{users=await api('/api/admin/users');$('#usersTable').innerHTML=users.map(u=>`<tr><td><b>${esc(u.full_name)}</b><div class="product-sub">${esc(u.email||'No email')}</div></td><td>${esc(u.username)}</td><td><span class="status ${u.role==='admin'?'approved':'healthy'}">${u.role}</span></td><td><span class="status ${u.is_active?'healthy':'out'}">${u.is_active?'Active':'Disabled'}</span></td><td>${u.created_at?new Date(u.created_at).toLocaleDateString('en-IN'):'—'}</td><td>${u.id===currentUser.id?'Current user':`<button class="text-btn" onclick="toggleUser(${u.id},${!u.is_active})">${u.is_active?'Disable':'Enable'}</button> <button class="text-btn" onclick="resetUserPassword(${u.id})">Reset password</button>`}</td></tr>`).join('')||emptyRow(6)}catch(e){showToast(e.message)}}
 function openUserModal(){openModal('Create user','ADMIN PORTAL',field('full_name','Full name','','text',true)+field('username','Username')+field('email','Email','','email')+field('password','Temporary password (10+ characters)','','password',true)+`<div class="form-field full"><label>Access role</label><select name="role"><option value="staff">Staff — operational access</option><option value="admin">Admin — full user management</option></select></div>`,'Create account')}

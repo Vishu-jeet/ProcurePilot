@@ -3,7 +3,16 @@ from sqlalchemy import String, Integer, Float, ForeignKey, DateTime, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .database import Base
 
+class Company(Base):
+    __tablename__ = "companies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    slug: Mapped[str] = mapped_column(String(200), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 class Product(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "products"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
@@ -24,6 +33,7 @@ class Product(Base):
     offers = relationship("SupplierOffer", back_populates="product", cascade="all, delete-orphan")
 
 class Supplier(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "suppliers"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
@@ -36,6 +46,7 @@ class Supplier(Base):
     offers = relationship("SupplierOffer", back_populates="supplier", cascade="all, delete-orphan")
 
 class SupplierOffer(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "supplier_offers"
     id: Mapped[int] = mapped_column(primary_key=True)
     supplier_id: Mapped[int] = mapped_column(ForeignKey("suppliers.id"), nullable=False)
@@ -49,6 +60,7 @@ class SupplierOffer(Base):
     product = relationship("Product", back_populates="offers")
 
 class PurchaseOrder(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "purchase_orders"
     id: Mapped[int] = mapped_column(primary_key=True)
     po_number: Mapped[str] = mapped_column(String(30), unique=True, index=True)
@@ -71,6 +83,7 @@ class PurchaseOrder(Base):
     items = relationship("PurchaseOrderItem", back_populates="order", cascade="all, delete-orphan")
 
 class PurchaseOrderItem(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "purchase_order_items"
     id: Mapped[int] = mapped_column(primary_key=True)
     order_id: Mapped[int] = mapped_column(ForeignKey("purchase_orders.id"), nullable=False)
@@ -81,6 +94,7 @@ class PurchaseOrderItem(Base):
     product = relationship("Product")
 
 class Activity(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "activities"
     id: Mapped[int] = mapped_column(primary_key=True)
     action: Mapped[str] = mapped_column(String(100))
@@ -89,6 +103,7 @@ class Activity(Base):
 
 
 class User(Base):
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True, nullable=False)
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(80), unique=True, index=True, nullable=False)
